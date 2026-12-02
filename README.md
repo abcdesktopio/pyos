@@ -10,7 +10,7 @@ At runtime, pyos mediates between:
 - Identity providers (OAuth2, LDAP/AD, anonymous, prelogin/logmein flows)
 - Infrastructure services (Kubernetes, MongoDB, Memcached, DNS helpers)
 
-The main service process is started by `od.py` and mounts API endpoints under `/API`.
+> The main service process is started by `od.py` and mounts API endpoints under `/API`.
 
 ## Flowchart
 
