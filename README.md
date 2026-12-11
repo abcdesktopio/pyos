@@ -4,6 +4,7 @@
 
 pyos is the backend control plane for abcdesktop. It exposes a CherryPy HTTP API used to authenticate users, create, resume, and remove cloud desktops, launch applications within those desktops, manage user desktops, and perform operator actions.
 
+
 At runtime, pyos mediates between:
 
 - Clients (web frontend and admin tools)
