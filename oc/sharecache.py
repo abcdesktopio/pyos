@@ -10,8 +10,9 @@
 # Author: abcdesktop.io team
 # Software description: cloud native desktop service
 #
-
-from pymemcache.client.base import Client, PooledClient
+from pymemcache.client.base import PooledClient
+from pymemcache.client.retrying import RetryingClient
+from pymemcache.exceptions import MemcacheUnexpectedCloseError
 from pymemcache import serde
 import oc.logging
 
@@ -39,12 +40,25 @@ class ODMemcachedSharecache(ODSharecacheBase):
     def __init__(self, connectionstring):
         self.socket_timeout = 2 # 2 seconds  
         self.connectionstring = connectionstring
-        self._client = PooledClient(
+       
+        # Create Connexion pool
+        # keep ignore_exc=False (defautl) to let RetryingClient intercept the error
+        base_pool = PooledClient(
             connectionstring,
             max_pool_size=8,
+            timeout=0.5,
+            ignore_exc=False,
             connect_timeout=self.socket_timeout,
             default_noreply=False,
             serde=serde.pickle_serde
+        )
+
+        # 2. Wrap the pool in a RetryingClient
+        self._client = RetryingClient(
+            base_pool,
+            attempts=3,
+            retry_delay=0.05,  # 50 ms between each retry
+            retry_for=[MemcacheUnexpectedCloseError, ConnectionResetError, ConnectionRefusedError],
         )
 
     def createclient(self):
