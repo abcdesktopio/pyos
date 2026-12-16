@@ -3265,6 +3265,7 @@ class ODOrchestratorKubernetes(ODOrchestrator):
         assert_type( volumemount, dict )
         assert_type( currentcontainertype, str )
         volumemountlist = {}
+        self.logger.debug( f"volumes for {currentcontainertype} is {oc.od.settings.desktop_pod.get( currentcontainertype, {}).get('volumes', [])}" )
         for volumeMount_name in oc.od.settings.desktop_pod.get( currentcontainertype, {}).get('volumes', []):
             if isinstance( volumemount.get( volumeMount_name ), dict ):
                 volumemountlist[ volumeMount_name ] = volumemount.get( volumeMount_name )
@@ -4801,6 +4802,7 @@ class ODAppInstanceKubernetesEphemeralContainer(ODAppInstanceBase):
         return text_state
 
 
+   
     def stop(self, pod_name:str, container_name:str)->bool:
         """stop
             stop an ephemeral container by removing it from the pod ephemeralcontainers list    
@@ -4819,27 +4821,79 @@ class ODAppInstanceKubernetesEphemeralContainer(ODAppInstanceBase):
         assert isinstance(pod_name,  str),  f"pod_name has invalid type {type(pod_name)}"
         assert isinstance(container_name,  str),  f"container_name has invalid type {type(container_name)}"
 
-        pod_ephemeralcontainers =  self.orchestrator.kubeapi.read_namespaced_pod_ephemeralcontainers(
-            name=pod_name, 
-            namespace=self.orchestrator.namespace )
-        if not isinstance(pod_ephemeralcontainers, V1Pod ):
-            raise ValueError( 'Invalid read_namespaced_pod_ephemeralcontainers')
+        # get the container id from the container name of the pod
+        myPod = self.orchestrator.kubeapi.read_namespaced_pod(namespace=self.orchestrator.namespace,name=pod_name)
+        if  not isinstance( myPod, V1Pod ) or \
+            not isinstance( myPod.spec, V1PodSpec ) or \
+            not isinstance( myPod.spec.ephemeral_containers, list):
+            raise RuntimeError(f"Pod {pod_name} invalid or no ephemeral containers.")
+            
+        container_id = None
+        for status in (myPod.status.ephemeral_container_statuses or []):
+            if status.name == container_name and status.container_id:
+                # clean prefix (ex: "containerd://abc123..." -> "abc123...")
+                container_id = status.container_id.split("://")[-1]
+                break
 
-        if isinstance(pod_ephemeralcontainers.spec.ephemeral_containers, list):
-            for i in range( len(pod_ephemeralcontainers.spec.ephemeral_containers) ):
-                if pod_ephemeralcontainers.spec.ephemeral_containers[i].name == container_name :
-                    pod_ephemeralcontainers.spec.ephemeral_containers.pop(i)
-                    break
+        if not isinstance(container_id, str) or len(container_id) == 0:
+            raise RuntimeError(f"Container {container_name} not found or not started.")
+        
+        graphical_container_name = self.orchestrator.get_containername( None, None, 'graphical', None)
 
-        # replace ephemeralcontainers
-        pod=self.orchestrator.kubeapi.patch_namespaced_pod_ephemeralcontainers(
-            name=pod_name, 
-            namespace=self.orchestrator.namespace, 
-            body=pod_ephemeralcontainers )
-        if not isinstance(pod, V1Pod ):
-            raise ValueError( 'Invalid patch_namespaced_pod_ephemeralcontainers')
+        # Find all PIDs belonging only to this container_id via /proc/*/cgroup
+        # TAKE CARE -> we are using cgroup v2 
+        find_pids_cmd = [ 
+            "sh", "-c",
+            f"grep -l '{container_id}' /proc/[0-9]*/cgroup 2>/dev/null | cut -d'/' -f3"
+        ]
+        
+        find_dict = self.orchestrator._execwaitincontainer(
+            pod_name=pod_name,
+            container_name=graphical_container_name,
+            command=find_pids_cmd,
+            call_result=None,
+            key=None,
+            timeout=5
+        )
+    
+        raw_pids = None
+        if isinstance( find_dict, dict ) and find_dict['stdout']:
+            raw_pids = find_dict['stdout'].strip()
+        else:
+            raise RuntimeError("no access to /proc/[0-9]*/cgroup, are you using cgroupv2")
 
-        stop_result = True
+        # raw_pids = stream(
+        #    self.orchestrator.kubeapi.connect_get_namespaced_pod_exec,
+        #    name=pod_name,
+        #    namespace=self.orchestrator.namespace,
+        #    # we use the graphical container to read in /proc/[0-9]*/cgroup for cgroup v2
+        #    container=graphical_container_name,
+        #    command=find_pids_cmd,
+        #    stderr=True, stdin=False, stdout=True, tty=False
+        # ).strip()
+
+        # Kill the found processes (sort from smallest PID to largest to target the parent first)
+        pids = sorted(raw_pids.splitlines(), key=int)
+
+        try: 
+            if pids:
+                # Kill the root process of the container, which will also terminate all its child processes (tabs/workers)
+                root_pid = pids[0]
+                stream(
+                    self.orchestrator.kubeapi.connect_get_namespaced_pod_exec,
+                    name=pod_name,
+                    namespace=self.orchestrator.namespace,
+                    container=container_name,
+                    command=["kill", "-9", root_pid],
+                    stderr=True, stdin=False, stdout=True, tty=False
+                )
+                self.logger.debug(f"Process root {root_pid} of container {container_name} killed.")
+            else:
+                self.logger.debug(f"No processes found for container {container_name}.")
+            stop_result = True
+        except Exception as e:
+            self.logger.error(f"Failed to kill processes for container {container_name}: {e}")
+            stop_result = False
 
         return stop_result
 
