@@ -12,7 +12,8 @@
 #
 from pymemcache.client.base import PooledClient
 from pymemcache.client.retrying import RetryingClient
-from pymemcache.exceptions import MemcacheUnexpectedCloseError
+# (MemcacheClientError, MemcacheServerError, MemcacheUnexpectedCloseError, MemcacheIllegalInputError, and MemcacheUnknownCommandError)
+from pymemcache.exceptions import MemcacheUnexpectedCloseError, MemcacheUnknownCommandError
 from pymemcache import serde
 import oc.logging
 
@@ -58,7 +59,7 @@ class ODMemcachedSharecache(ODSharecacheBase):
             base_pool,
             attempts=3,
             retry_delay=0.05,  # 50 ms between each retry
-            retry_for=[MemcacheUnexpectedCloseError, ConnectionResetError, ConnectionRefusedError],
+            retry_for=[ MemcacheUnexpectedCloseError, MemcacheUnknownCommandError, ConnectionResetError, ConnectionRefusedError],
         )
 
     def createclient(self):
