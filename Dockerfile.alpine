@@ -8,12 +8,6 @@ RUN apk update && \
 # update setuptools
 RUN apk add --no-cache --upgrade py3-setuptools py3-pip
 
-# or 
-# RUN pip install --no-cache-dir --upgrade pip "setuptools>=84.1.0" && \
-#    BUNDLED_DIR=$(python -c "import ensurepip, os; print(os.path.join(os.path.dirname(ensurepip.__file__), '_bundled'))") && \
-#    rm -f "$BUNDLED_DIR"/setuptools-*.whl && \
-#    pip download --no-cache-dir --no-deps "setuptools>=84.1.0" -d "$BUNDLED_DIR"
-
 RUN apk add --no-cache --update \
  	wget \
 	curl \
@@ -21,7 +15,7 @@ RUN apk add --no-cache --update \
 	krb5 \
 	krb5-libs \
 	libgsasl \
-        py3-asn1 \
+    py3-asn1 \
 	bash
 
 SHELL ["/bin/bash", "-c"]
@@ -70,12 +64,12 @@ RUN source bin/activate && \
 # but I can't find how to grab all new libraries
 RUN apk del --no-cache \
 	krb5-dev \
-    	gcc \
+    gcc \
 	python3-dev \
-    	musl-dev \
-    	krb5-dev \
-    	geoip-dev \
-    	openldap-dev
+    musl-dev \
+    krb5-dev \
+    geoip-dev \
+    openldap-dev
 
 # update for security fix
 # CVE-2026-23949 
@@ -83,19 +77,17 @@ RUN apk del --no-cache \
 RUN source bin/activate && pip uninstall -y pip setuptools --no-cache-dir
 RUN pip uninstall -y pip setuptools --no-cache-dir
 # Trivy reads the vendored pip SBOMs (msgpack, urllib3, setuptools) from bom.cdx.json
-RUN apk del --no-cache py3-pip py3-setuptools && \
-    find / -xdev -name bom.cdx.json -delete
+RUN apk del --no-cache py3-pip py3-setuptools
+# && find / -xdev -name bom.cdx.json -delete
 
 # dump for troubleshooting CVE
 RUN apk list -I > /apk.list
 
 # create log directory
 RUN mkdir -p /var/pyos/logs 
+
 # CMD
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-
-# create log directory
-RUN mkdir -p /var/pyos/logs
 
 # create an unprivileged user to run od.py
 RUN addgroup -S pyos -g 2048 && \
