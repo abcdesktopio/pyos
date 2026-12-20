@@ -1,128 +1,108 @@
-FROM ubuntu:24.04
+# --- STAGE 1: BUILDER ---
+FROM ubuntu:24.04 AS builder
 
-# use bash as default shell for source command line
 SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
 
-# upgrade
-RUN apt-get update && apt-get upgrade -y && apt-get clean  && rm -rf /var/lib/apt/lists/*
-
-# install python
+# Install build tools and development headers (-dev) only in the builder stage
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 \	
+    python3 \
     python3-pip \
-    python3-virtualenv \
-    && apt-get clean  \
-    && rm -rf /var/lib/apt/lists/*
-
-# install python dev
-RUN apt-get update && apt-get install -y --no-install-recommends \
-	wget \
-	gcc \
-   	make \
+    python3-venv \
     python3-dev \
-	libffi-dev \
-	libkrb5-dev \
-    libsasl2-dev \ 
+    gcc \
+    make \
+    rustc \
+    cargo \
+    libffi-dev \
+    libkrb5-dev \
     libsasl2-dev \
     libldap2-dev \
-	libgeoip-dev \
+    libgeoip-dev \
     libssl-dev \
-	rustc \
-    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-#  install kerberos libgss ldap
-RUN  apt-get update && apt-get install -y  --no-install-recommends  \
-	curl \
-	cntlm \
-	sasl2-bin \
-	libsasl2-2 \
-	libsasl2-modules \
-	libsasl2-modules-gssapi-mit \
+WORKDIR /var/pyos
+COPY requirements.txt .
+
+# Create virtualenv and build Python dependencies
+RUN python3 -m venv /var/pyos && \
+    /var/pyos/bin/pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    /var/pyos/bin/pip install --no-cache-dir -r requirements.txt pan-python && \
+    # Remove pip/setuptools/wheel to eliminate associated CVEs
+    /var/pyos/bin/pip uninstall -y pip setuptools wheel && \
+    rm -rf /var/pyos/lib/python*/site-packages/slapdtest/certs
+
+
+# --- STAGE 2: FINAL IMAGE ---
+FROM ubuntu:24.04
+LABEL org.opencontainers.image.description=abcdesktop.pyos
+
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+# 1. System upgrade and runtime-only dependencies installation
+RUN apt-get update && apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+    ca-certificates \
+    python3 \
+    wget \
+    curl \
+    cntlm \
+    sasl2-bin \
+    libsasl2-2 \
+    libsasl2-modules \
+    libsasl2-modules-gssapi-mit \
     krb5-user \
-	krb5-config \
- 	libnss3-tools \
+    krb5-config \
+    libnss3-tools \
     ldap-utils \
-	libgssglue1 \
-	libgssrpc4 \
-	libgss3	\
-    libgssapi-krb5-2 \
     libgssglue1 \
-	libnss3-tools \
-	gss-ntlmssp \
+    libgssrpc4 \
+    libgss3 \
+    libgssapi-krb5-2 \
+    gss-ntlmssp \
+    libgeoip1t64 \
+    libldap2 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
-
-# GeoLite2
+# 2. Download GeoLite2 databases and remove wget to reduce attack surface
+ENV GEOLITE_URL=https://github.com
 RUN mkdir -p /usr/share/geolite2 && \
-    wget ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
-    wget ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2
+    wget -q ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
+    wget -q ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2 && \
+    apt-get purge -y --auto-remove wget && \
+    rm -rf /var/lib/apt/lists/*
 
-# install ntlm_auth
-# ghcr.io/abcdesktopio/ntlm_auth:debian_bookworm is multi-arch 
-# support for linux_arm64 and linux_amd64
-# FROM python is a debian:bookworm image
-COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp
+# 3. Install ntlm_auth (multi-arch support for linux/amd64 and linux/arm64)
+COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp/
 RUN apt-get update && \
     apt-get install -y --allow-downgrades --no-install-recommends /tmp/*.deb && \
-    apt-get clean  && \
-    rm -rf /var/lib/apt/lists/* 
-RUN echo /usr/lib/x86_64-linux-gnu/samba >> /etc/ld.so.conf.d/x86_64-linux-gnu.conf && /usr/sbin/ldconfig
+    rm -rf /tmp/*.deb /var/lib/apt/lists/* && \
+    ARCH_LIB=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
+    echo "/usr/lib/${ARCH_LIB}/samba" >> "/etc/ld.so.conf.d/${ARCH_LIB}.conf" && \
+    /usr/sbin/ldconfig
 
-# install pyos
+# 4. Copy compiled virtualenv from builder and application source code
+COPY --from=builder /var/pyos /var/pyos
 WORKDIR /var/pyos
-# COPY requirements.txt ./
 COPY . .
-COPY docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
-RUN virtualenv /var/pyos && \
-    source /var/pyos/bin/activate && \
-    pip install --no-cache-dir -r requirements.txt
+# Generate version file, copy ntlm_auth binary, and create logs directory
+RUN ./mkversion.sh && \
+    cp /usr/bin/ntlm_auth /var/pyos/oc/auth/ntlm/ntlm_auth && \
+    mkdir -p /var/pyos/logs
 
-# get ASNNumber database
-# IPASN data files can be created by downloading MRT/RIB BGP archives from Routeviews (or similar sources), 
-# and parsing them using provided scripts that tail the BGP AS-Path.
-# Disabled: requires FTP access to archive.routeviews.org which may be blocked
-# RUN source /var/pyos/bin/activate && \
-#     python3 bin/pyasn_util_download.py --latestv46 --filename rib.bz2 && \
-#     python3 bin/pyasn_util_convert.py --single rib.bz2 ipasn_db.dat && \
-#     rm -f rib.bz2
+# 5. Create unprivileged pyos user account
+RUN groupadd -r pyos -g 2048 && \
+    useradd -r -M -u 2048 -s /usr/sbin/nologin -g pyos pyos && \
+    chown -R pyos:pyos /var/pyos/logs
 
-RUN ./mkversion.sh
+# Activate virtualenv by default without needing the source command
+ENV PATH="/var/pyos/bin:$PATH"
 
-# There are no external modules required to use pan-python.
-RUN pip3 install pan-python --break-system-packages
-
-# remove dev lib 
-RUN apt-get remove -y \
-	libffi-dev \
-	libkrb5-dev \
-    libsasl2-dev \ 
-    libsasl2-dev \
-    libldap2-dev \
-	libgeoip-dev \
-    libssl-dev \
-	rustc \
-    wget \
-    && apt-get clean \
-    && apt autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
-
-
-# copy ntlm_auth to oc/auth/ntlm/ntlm_auth
-RUN  cp /usr/bin/ntlm_auth /var/pyos/oc/auth/ntlm/ntlm_auth
-
-# create log directory
-RUN mkdir -p /var/pyos/logs
-
-# create an unprivileged user to run od.py
-RUN groupadd -r pyos -g 2048  && \
-	useradd -r -M -u 2048 -s /usr/sbin/nologin -g pyos pyos && \
-	chown -R pyos:pyos /var/pyos/logs
-
-USER pyos 
+USER pyos
 EXPOSE 8000
-# CMD is od.py
-CMD [ "/docker-entrypoint.sh" ]
+CMD ["/docker-entrypoint.sh"]
