@@ -35,7 +35,7 @@ RUN pip uninstall -y pip setuptools wheel --no-cache-dir && \
 COPY --from=builder /var/pyos /var/pyos
 WORKDIR /var/pyos
 COPY . .
-COPY docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # # get based GeoLite2
 ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
