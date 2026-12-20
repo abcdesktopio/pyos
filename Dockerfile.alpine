@@ -1,102 +1,56 @@
-FROM python:alpine
+# Builder image
+FROM python:alpine AS builder
 
+RUN apk add --no-cache \
+    krb5-dev gcc musl-dev python3-dev geoip-dev openldap-dev
+
+WORKDIR /var/pyos
+COPY requirements.txt .
+
+# Create virtualenv and build the wheels
+RUN python -m venv /var/pyos && \
+    /var/pyos/bin/pip install --no-cache-dir -r requirements.txt && \
+    /var/pyos/bin/pyasn_util_download.py --latestv46 --filename rib.bz2 && \
+    /var/pyos/bin/pyasn_util_convert.py --single rib.bz2 ipasn_db.dat && \
+    rm -f rib.bz2 && \
+    # Clean the CVE linked to pip/setuptools and certificats for test
+    /var/pyos/bin/pip uninstall -y pip setuptools wheel && \
+    rm -rf /var/pyos/lib/python*/site-packages/slapdtest/certs
+
+# Final image
+FROM python:alpine
 LABEL org.opencontainers.image.description=abcdesktop.pyos
 
-RUN apk update && \
-    apk upgrade --no-cache 
+# update and install libs RUNTIME
+RUN apk update && apk upgrade --no-cache && \
+    apk add --no-cache \
+    wget curl cntlm krb5 krb5-libs libgsasl py3-asn1 bash geoip libldap
 
-# update setuptools
-RUN apk add --no-cache --upgrade py3-setuptools py3-pip
+# remove pip/setuptools package from python:alpine base image 
+# prevent cve on pip setuptools wheel
+RUN pip uninstall -y pip setuptools wheel --no-cache-dir && \
+    apk del --no-cache py3-pip py3-setuptools 2>/dev/null || true
 
-RUN apk add --no-cache --update \
- 	wget \
-	curl \
-	cntlm \
-	krb5 \
-	krb5-libs \
-	libgsasl \
-    py3-asn1 \
-	bash
-
-SHELL ["/bin/bash", "-c"]
-
-# GeoLite2
-ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
-RUN mkdir -p /usr/share/geolite2 && \
-    wget ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
-    wget ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2
-
-RUN apk add --no-cache --update \
-	krb5-dev \
-	gcc \
-	musl-dev \
-	py3-virtualenv \
-	python3-dev \
-	py3-ldap \
-	py3-ldap-pyc \
-    py3-python-gssapi-pyc \
-    py3-python-gssapi \
-    krb5-dev \
-	geoip-dev \
-	openldap-dev
-
-# install pyos in /var/pyos
+# get the compiled virtualenv from builder
+COPY --from=builder /var/pyos /var/pyos
 WORKDIR /var/pyos
 COPY . .
-
-# install requirements.txt
-RUN virtualenv /var/pyos
-RUN source /var/pyos/bin/activate && \
-    pip install --no-cache-dir -r requirements.txt && \
-    rm -rf /root/.cache/virtualenv && \
-    rm -rf /var/pyos/lib/python3.14/site-packages/slapdtest/certs
-
-# get ASNNumber database
-# IPASN data files can be created by downloading MRT/RIB BGP archives from Routeviews (or similar sources), 
-# and parsing them using provided scripts that tail the BGP AS-Path.
-RUN source bin/activate && \
-    pyasn_util_download.py --latestv46 --filename rib.bz2 && \
-    pyasn_util_convert.py --single rib.bz2 ipasn_db.dat && \
-    rm -f rib.bz2 
-
-# remove dev package
-# should better use a builder instance
-# but I can't find how to grab all new libraries
-RUN apk del --no-cache \
-	krb5-dev \
-    gcc \
-	python3-dev \
-    musl-dev \
-    krb5-dev \
-    geoip-dev \
-    openldap-dev
-
-# update for security fix
-# CVE-2026-23949 
-# CVE-2026-24049
-RUN source bin/activate && pip uninstall -y pip setuptools --no-cache-dir
-RUN pip uninstall -y pip setuptools --no-cache-dir
-# Trivy reads the vendored pip SBOMs (msgpack, urllib3, setuptools) from bom.cdx.json
-RUN apk del --no-cache py3-pip py3-setuptools
-# && find / -xdev -name bom.cdx.json -delete
-
-# dump for troubleshooting CVE
-RUN apk list -I > /apk.list
-
-# create log directory
-RUN mkdir -p /var/pyos/logs 
-
-# CMD
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 
-# create an unprivileged user to run od.py
+# # get based GeoLite2
+ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
+RUN mkdir -p /usr/share/geolite2 /var/pyos/logs && \
+    wget -q ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
+    wget -q ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2
+
+# create pyos user account
 RUN addgroup -S pyos -g 2048 && \
     adduser -S -D -H -u 2048 -G pyos pyos && \
     chown -R pyos:pyos /var/pyos/logs
 
-USER pyos 
+# active the venv by default no source command need
+ENV PATH="/var/pyos/bin:$PATH"
+
+USER pyos
 EXPOSE 8000
-
-# CMD is od.py
-CMD [ "/docker-entrypoint.sh" ]
-
+CMD ["/docker-entrypoint.sh"]
