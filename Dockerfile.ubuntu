@@ -76,14 +76,15 @@ RUN mkdir -p /usr/share/geolite2 && \
     apt-get purge -y --auto-remove wget && \
     rm -rf /var/lib/apt/lists/*
 
-# 3. Install ntlm_auth (multi-arch support for linux/amd64 and linux/arm64)
-COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp/
-RUN apt-get update && \
-    apt-get install -y --allow-downgrades --no-install-recommends /tmp/*.deb && \
-    rm -rf /tmp/*.deb /var/lib/apt/lists/* && \
-    ARCH_LIB=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
-    echo "/usr/lib/${ARCH_LIB}/samba" >> "/etc/ld.so.conf.d/${ARCH_LIB}.conf" && \
-    /usr/sbin/ldconfig
+# Removed in 4.5
+# Install ntlm_auth (multi-arch support for linux/amd64 and linux/arm64)
+# COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp/
+# RUN apt-get update && \
+#    apt-get install -y --allow-downgrades --no-install-recommends /tmp/*.deb && \
+#    rm -rf /tmp/*.deb /var/lib/apt/lists/* && \
+#    ARCH_LIB=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
+#    echo "/usr/lib/${ARCH_LIB}/samba" >> "/etc/ld.so.conf.d/${ARCH_LIB}.conf" && \
+#    /usr/sbin/ldconfig
 
 # 4. Copy compiled virtualenv from builder and application source code
 COPY --from=builder /var/pyos /var/pyos
@@ -93,7 +94,6 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # Generate version file, copy ntlm_auth binary, and create logs directory
 RUN ./mkversion.sh && \
-    cp /usr/bin/ntlm_auth /var/pyos/oc/auth/ntlm/ntlm_auth && \
     mkdir -p /var/pyos/logs
 
 # 5. Create unprivileged pyos user account
