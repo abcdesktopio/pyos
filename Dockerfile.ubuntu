@@ -28,11 +28,12 @@ COPY requirements.txt .
 # Create virtualenv and build Python dependencies
 RUN python3 -m venv /var/pyos && \
     /var/pyos/bin/pip install --no-cache-dir --upgrade pip setuptools wheel && \
-    /var/pyos/bin/pip install --no-cache-dir -r requirements.txt pan-python && \
-    # Remove pip/setuptools/wheel to eliminate associated CVEs
-    /var/pyos/bin/pip uninstall -y pip setuptools wheel && \
-    rm -rf /var/pyos/lib/python*/site-packages/slapdtest/certs
+    /var/pyos/bin/pip install --no-cache-dir -r requirements.txt pan-python
 
+# clean up
+# Remove pip/setuptools/wheel to eliminate associated CVEs
+RUN /var/pyos/bin/pip uninstall -y pip setuptools wheel && \
+    rm -rf /var/pyos/lib/python*/site-packages/slapdtest/certs
 
 # --- STAGE 2: FINAL IMAGE ---
 FROM ubuntu:24.04
@@ -41,12 +42,11 @@ LABEL org.opencontainers.image.description=abcdesktop.pyos
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
-# 1. System upgrade and runtime-only dependencies installation
+# System upgrade and runtime-only dependencies installation
 RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
     ca-certificates \
     python3 \
-    wget \
     curl \
     cntlm \
     sasl2-bin \
@@ -67,36 +67,45 @@ RUN apt-get update && apt-get upgrade -y && \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# 2. Download GeoLite2 databases and remove wget to reduce attack surface
+# Download GeoLite2 databases and remove wget to reduce attack surface
 ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
-    
 RUN mkdir -p /usr/share/geolite2 && \
+    apt-get update && apt-get install -y --no-install-recommends wget \
     wget -q ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
     wget -q ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2 && \
     apt-get purge -y --auto-remove wget && \
+    apt-get clean && /
     rm -rf /var/lib/apt/lists/*
 
 # Removed in 4.5
 # Install ntlm_auth (multi-arch support for linux/amd64 and linux/arm64)
-# COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp/
-# RUN apt-get update && \
-#    apt-get install -y --allow-downgrades --no-install-recommends /tmp/*.deb && \
-#    rm -rf /tmp/*.deb /var/lib/apt/lists/* && \
-#    ARCH_LIB=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
-#    echo "/usr/lib/${ARCH_LIB}/samba" >> "/etc/ld.so.conf.d/${ARCH_LIB}.conf" && \
-#    /usr/sbin/ldconfig
-
-# 4. Copy compiled virtualenv from builder and application source code
+COPY --from=ghcr.io/abcdesktopio/ntlm_auth:ubuntu_24.04 /dist/*.deb /tmp/
+RUN apt-get update && \
+     apt-get install -y --no-install-recommends dpkg-dev && \
+     apt-get install -y --allow-downgrades --no-install-recommends /tmp/*.deb && \
+     rm -rf /tmp/*.deb /var/lib/apt/lists/* && \
+     ARCH_LIB=$(dpkg-architecture -qDEB_HOST_MULTIARCH) && \
+     echo "/usr/lib/${ARCH_LIB}/samba" >> "/etc/ld.so.conf.d/${ARCH_LIB}.conf" && \
+     /usr/sbin/ldconfig && \
+     apt-get remove -y dpkg-dev && \
+     apt-get autoremove -y 
+     
+# Copy compiled virtualenv from builder and application source code
 COPY --from=builder /var/pyos /var/pyos
 WORKDIR /var/pyos
 COPY . .
 COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
-# Generate version file, copy ntlm_auth binary, and create logs directory
-RUN ./mkversion.sh && \
-    mkdir -p /var/pyos/logs
+# download pyasn
+RUN source /var/pyos/bin/activate && \
+    python3 bin/pyasn_util_download.py --latestv46 --filename rib.bz2 && \
+    python3 bin/pyasn_util_convert.py --single rib.bz2 ipasn_db.dat && \
+    rm -f rib.bz2
 
-# 5. Create unprivileged pyos user account
+# Generate version file, copy ntlm_auth binary, and create logs directory
+RUN ./mkversion.sh && mkdir -p /var/pyos/logs
+
+# Create unprivileged pyos user account
 RUN groupadd -r pyos -g 2048 && \
     useradd -r -M -u 2048 -s /usr/sbin/nologin -g pyos pyos && \
     chown -R pyos:pyos /var/pyos/logs
