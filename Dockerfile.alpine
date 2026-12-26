@@ -21,13 +21,13 @@ RUN apk add --no-cache --update \
 	krb5 \
 	krb5-libs \
 	libgsasl \
-        py3-asn1 \
+    py3-asn1 \
 	bash
 
 SHELL ["/bin/bash", "-c"]
 
 # GeoLite2
-ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
+ENV GEOLITE_URL=https://git.io
 RUN mkdir -p /usr/share/geolite2 && \
     wget ${GEOLITE_URL}/GeoLite2-ASN.mmdb -P /usr/share/geolite2 && \
     wget ${GEOLITE_URL}/GeoLite2-City.mmdb -P /usr/share/geolite2
