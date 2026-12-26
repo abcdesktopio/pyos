@@ -70,12 +70,12 @@ RUN source bin/activate && \
 # but I can't find how to grab all new libraries
 RUN apk del --no-cache \
 	krb5-dev \
-    	gcc \
+    gcc \
 	python3-dev \
-    	musl-dev \
-    	krb5-dev \
-    	geoip-dev \
-    	openldap-dev
+    musl-dev \
+    krb5-dev \
+    geoip-dev \
+    openldap-dev
 
 # update for security fix
 # CVE-2026-23949 
