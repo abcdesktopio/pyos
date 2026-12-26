@@ -23,7 +23,7 @@ SHELL ["/bin/bash", "-c"]
 #   krb5-config sasl2-bin
 
 
-ENV GEOLITE_URL=https://github.com/P3TERX/GeoLite.mmdb/raw/download
+ENV GEOLITE_URL=https://git.io
 
 # GeoLite2
 RUN mkdir -p /usr/share/geolite2 && \
@@ -36,9 +36,9 @@ RUN apk add --no-cache \
 	musl-dev \
 	py3-ldap \
 	py3-ldap-pyc \
-    	py3-python-gssapi-pyc \
-    	py3-python-gssapi \
-    	krb5-dev \
+    py3-python-gssapi-pyc \
+    py3-python-gssapi \
+    krb5-dev \
 	geoip-dev \
 	openldap-dev
 
